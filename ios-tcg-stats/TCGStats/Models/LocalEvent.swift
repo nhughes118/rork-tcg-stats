@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-nonisolated enum EventKind: String, CaseIterable, Sendable {
+nonisolated enum EventKind: String, CaseIterable, Codable, Sendable {
     case prerelease = "Prerelease"
     case leagueCup = "League Cup"
     case leagueChallenge = "League Challenge"
@@ -57,7 +57,7 @@ nonisolated struct GeoPoint: Hashable, Sendable {
     let label: String
 }
 
-nonisolated struct LocalEvent: Identifiable, Hashable, Sendable {
+nonisolated struct LocalEvent: Identifiable, Hashable, Sendable, Codable {
     let id: String
     let name: String
     let kind: EventKind

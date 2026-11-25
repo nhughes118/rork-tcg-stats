@@ -17,6 +17,8 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import android.widget.FrameLayout
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -34,6 +36,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,6 +50,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+@Serializable
 enum class EventKind(val label: String) {
     Prerelease("Prerelease"),
     LeagueCup("League Cup"),
@@ -67,6 +71,7 @@ enum class EventTypeFilter(val label: String) { All("All"), Cp("CP events"), Oth
 
 data class GeoPoint(val latitude: Double, val longitude: Double, val label: String)
 
+@Serializable
 data class LocalEvent(
     val id: String,
     val name: String,
@@ -154,14 +159,49 @@ object EventLocator {
 
     // ---------- Geocoding ----------
 
+    @Serializable
+    private data class SavedGeo(
+        val latitude: Double,
+        val longitude: Double,
+        val label: String,
+        val fetchedAt: Long,
+    )
+
+    private const val GEO_TTL_MS = 30 * 24 * 3_600_000L
+
     suspend fun geocode(context: Context, rawQuery: String): GeoPoint = withContext(Dispatchers.IO) {
         val query = rawQuery.trim()
         if (query.isEmpty()) throw EventLocatorException("Enter a zip code or city.")
-        if (Regex("^\\d{5}(-\\d{4})?$").matches(query)) {
-            zippopotam(query.take(5))?.let { return@withContext it }
+        // Remembered places skip the network entirely.
+        val prefs = context.getSharedPreferences("events_geo", Context.MODE_PRIVATE)
+        val key = query.lowercase(Locale.US)
+        prefs.getString(key, null)?.let { saved ->
+            runCatching {
+                val geo = LimitlessClient.json.decodeFromString(SavedGeo.serializer(), saved)
+                if (System.currentTimeMillis() - geo.fetchedAt < GEO_TTL_MS) {
+                    GeoPoint(geo.latitude, geo.longitude, geo.label)
+                } else null
+            }.getOrNull()
+        }?.let { return@withContext it }
+        val point = geocodeFresh(context, query)
+        runCatching {
+            prefs.edit().putString(
+                key,
+                LimitlessClient.json.encodeToString(
+                    SavedGeo.serializer(),
+                    SavedGeo(point.latitude, point.longitude, point.label, System.currentTimeMillis()),
+                ),
+            ).apply()
         }
-        platformGeocode(context, query)?.let { return@withContext it }
-        openMeteo(query)?.let { return@withContext it }
+        point
+    }
+
+    private suspend fun geocodeFresh(context: Context, query: String): GeoPoint {
+        if (Regex("^\\d{5}(-\\d{4})?$").matches(query)) {
+            zippopotam(query.take(5))?.let { return it }
+        }
+        platformGeocode(context, query)?.let { return it }
+        openMeteo(query)?.let { return it }
         throw EventLocatorException("Couldn't find \"$query\". Try a 5-digit zip or \"City, State\".")
     }
 
@@ -235,6 +275,9 @@ object EventLocator {
     // by then), which is what a second manual search used to do.
     private const val MAX_RELOADS = 2
     private const val RELOAD_AFTER_MS = 9_000L
+
+    /** A cold session (no bot-check cookies yet) never yields an event list, so the first load retries sooner. */
+    private const val FIRST_RELOAD_AFTER_MS = 6_000L
 
     /** Loads the official Event Locator in an invisible WebView and captures its data responses. */
     @SuppressLint("SetJavaScriptEnabled")
@@ -321,7 +364,7 @@ object EventLocator {
         root.addView(web, FrameLayout.LayoutParams(1, 1))
         try {
             web.loadUrl(url)
-            handler.postDelayed(watchdog, RELOAD_AFTER_MS)
+            handler.postDelayed(watchdog, FIRST_RELOAD_AFTER_MS)
             withTimeoutOrNull(timeoutMs) { finished.await() }
         } finally {
             handler.removeCallbacks(finish)
@@ -334,13 +377,57 @@ object EventLocator {
         captured.toList()
     }
 
-    suspend fun search(activity: Activity, point: GeoPoint, rangeMiles: Int): List<LocalEvent> {
+    // ---------- Search cache ----------
+
+    @Serializable
+    private data class SearchCacheEntry(val fetchedAt: Long, val events: List<LocalEvent>)
+
+    private const val SEARCH_TTL_MS = 6 * 3_600_000L
+
+    /** Same place (~100 m), range and day share one cached result. */
+    private fun searchKey(point: GeoPoint, rangeMiles: Int): String {
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        return "${(point.latitude * 1000).roundToInt()}:${(point.longitude * 1000).roundToInt()}:$rangeMiles:$day"
+    }
+
+    private fun searchCacheFile(context: Context) = File(context.cacheDir, "events_search_cache.json")
+
+    private fun readSearchCache(context: Context, key: String): List<LocalEvent>? = runCatching {
+        val file = searchCacheFile(context)
+        if (!file.exists()) return null
+        val cache = LimitlessClient.json.decodeFromString<Map<String, SearchCacheEntry>>(file.readText())
+        val now = System.currentTimeMillis()
+        cache[key]?.takeIf { now - it.fetchedAt < SEARCH_TTL_MS }?.events
+    }.getOrNull()
+
+    private fun writeSearchCache(context: Context, key: String, events: List<LocalEvent>) {
+        runCatching {
+            val file = searchCacheFile(context)
+            val now = System.currentTimeMillis()
+            val old = if (file.exists()) {
+                runCatching { LimitlessClient.json.decodeFromString<Map<String, SearchCacheEntry>>(file.readText()) }.getOrNull().orEmpty()
+            } else emptyMap()
+            val cache = old.filter { now - it.value.fetchedAt < SEARCH_TTL_MS } +
+                mapOf(key to SearchCacheEntry(now, events))
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(LimitlessClient.json.encodeToString(cache))
+            tmp.renameTo(file)
+        }
+    }
+
+    suspend fun search(activity: Activity, point: GeoPoint, rangeMiles: Int): List<LocalEvent> = withContext(Dispatchers.IO) {
+        val key = searchKey(point, rangeMiles)
+        readSearchCache(activity, key)?.let { cached ->
+            Log.d("Events", "cache hit: ${cached.size} events")
+            return@withContext cached
+        }
         val responses = fetchResponses(activity, pageUrl(point.latitude, point.longitude, rangeMiles))
         if (responses.isEmpty()) throw EventLocatorException("Pokémon's event site didn't respond. Try again, or open it on Pokémon.com.")
         val prefs = activity.getSharedPreferences("events_zones", Context.MODE_PRIVATE)
         val events = withContext(Dispatchers.Default) { parse(responses, point, rangeMiles, prefs) }
         Log.d("Events", "${responses.size} responses -> ${events.size} events")
-        return events
+        writeSearchCache(activity, key, events)
+        events
     }
 
     // ---------- Parsing ----------

@@ -24,9 +24,33 @@ nonisolated enum EventLocator {
 
     // MARK: Geocoding
 
+    private struct SavedGeo: Codable {
+        let latitude: Double
+        let longitude: Double
+        let label: String
+        let fetchedAt: Date
+    }
+
+    private static let geoTTL: TimeInterval = 30 * 24 * 3600
+
     static func geocode(_ raw: String) async throws -> GeoPoint {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { throw EventLocatorError(message: "Enter a zip code or city.") }
+        // Remembered places skip the network entirely.
+        let key = "events_geo_" + query.lowercased()
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode(SavedGeo.self, from: data),
+           Date().timeIntervalSince(saved.fetchedAt) < geoTTL {
+            return GeoPoint(latitude: saved.latitude, longitude: saved.longitude, label: saved.label)
+        }
+        let point = try await geocodeUncached(query)
+        if let encoded = try? JSONEncoder().encode(SavedGeo(latitude: point.latitude, longitude: point.longitude, label: point.label, fetchedAt: .now)) {
+            UserDefaults.standard.set(encoded, forKey: key)
+        }
+        return point
+    }
+
+    private static func geocodeUncached(_ query: String) async throws -> GeoPoint {
         if query.range(of: #"^\d{5}(-\d{4})?$"#, options: .regularExpression) != nil,
            let point = await zippopotam(String(query.prefix(5))) {
             return point
@@ -85,8 +109,51 @@ nonisolated enum EventLocator {
 
     // MARK: Search
 
+    private struct SearchCacheEntry: Codable {
+        let fetchedAt: Date
+        let events: [LocalEvent]
+    }
+
+    private static let searchTTL: TimeInterval = 6 * 3600
+
+    /// Same place (~100 m), range and day share one cached result.
+    private static func searchKey(_ point: GeoPoint, _ rangeMiles: Int) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return "\(Int((point.latitude * 1000).rounded())):\(Int((point.longitude * 1000).rounded())):\(rangeMiles):\(f.string(from: .now))"
+    }
+
+    private static var searchCacheURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("events-search-cache.json")
+    }
+
+    private static func readSearchCache(_ key: String) -> [LocalEvent]? {
+        guard let data = try? Data(contentsOf: searchCacheURL),
+              let cache = try? JSONDecoder().decode([String: SearchCacheEntry].self, from: data),
+              let entry = cache[key],
+              Date().timeIntervalSince(entry.fetchedAt) < searchTTL else { return nil }
+        return entry.events
+    }
+
+    private static func writeSearchCache(_ key: String, _ events: [LocalEvent]) {
+        let now = Date()
+        var cache = (try? Data(contentsOf: searchCacheURL)).flatMap { try? JSONDecoder().decode([String: SearchCacheEntry].self, from: $0) } ?? [:]
+        cache = cache.filter { now.timeIntervalSince($0.value.fetchedAt) < searchTTL }
+        cache[key] = SearchCacheEntry(fetchedAt: now, events: events)
+        if let data = try? JSONEncoder().encode(cache) {
+            try? data.write(to: searchCacheURL, options: .atomic)
+        }
+    }
+
     @MainActor
     static func search(near point: GeoPoint, rangeMiles: Int) async throws -> [LocalEvent] {
+        let key = searchKey(point, rangeMiles)
+        let cached = await Task.detached(priority: .userInitiated) { readSearchCache(key) }.value
+        if let cached {
+            print("[Events] cache hit: \(cached.count) events")
+            return cached
+        }
         let url = pageURL(latitude: point.latitude, longitude: point.longitude, rangeMiles: rangeMiles)
         let responses = await EventPageLoader().load(url)
         if responses.isEmpty {
@@ -94,6 +161,7 @@ nonisolated enum EventLocator {
         }
         let events = await Task.detached { await parse(responses, origin: point, rangeMiles: rangeMiles) }.value
         print("[Events] \(responses.count) responses -> \(events.count) events")
+        await Task.detached(priority: .utility) { writeSearchCache(key, events) }.value
         return events
     }
 
@@ -491,8 +559,11 @@ final class EventPageLoader: NSObject, WKScriptMessageHandler, WKNavigationDeleg
 
     private func armWatchdog() {
         watchdogTask?.cancel()
+        // A cold session (no bot-check cookies yet) never yields an event list, so retry sooner on
+        // the first load; later loads get the full window for slow networks.
+        let wait: Duration = reloads == 0 ? .seconds(6) : Self.reloadAfter
         watchdogTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.reloadAfter)
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             await self?.reloadIfNeeded()
         }

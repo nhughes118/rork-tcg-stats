@@ -13,6 +13,11 @@
       "name": "TCG Stats Android",
       "path": "android-tcg-stats",
       "framework": "kotlin"
+    },
+    {
+      "name": "TCG Stats Site",
+      "path": "web-tcg-stats-site",
+      "framework": "web"
     }
   ]
 }

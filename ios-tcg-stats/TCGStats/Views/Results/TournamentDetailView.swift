@@ -31,7 +31,7 @@ struct TournamentDetailView: View {
     var body: some View {
         let tournament = model.dataset?.tournament(id: tournamentID)
         let card = model.identity(for: cardKey)
-        HStack(spacing: 0) {
+        ZStack(alignment: .trailing) {
         ScrollView {
             if let tournament {
                 let users = tournament.entries
@@ -167,7 +167,10 @@ struct TournamentDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.trailing, (horizontalSizeClass == .regular && selectedEntry != nil) ? 361 : 0)
+        .transaction { $0.animation = nil }
         if horizontalSizeClass == .regular, let entry = selectedEntry {
+            HStack(spacing: 0) {
             Divider()
             DecklistPane(entry: entry, highlightKey: cardKey, tournamentName: tournament?.name, onOpenCard: { key in
                 reopenEntry = entry
@@ -176,7 +179,10 @@ struct TournamentDetailView: View {
                 withAnimation(.smooth(duration: 0.35)) { selectedEntry = nil }
             })
             .frame(width: 360)
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            .frame(width: 361)
+            .compositingGroup()
+            .transition(.move(edge: .trailing))
         }
         }
         .background { CanvasBackground() }

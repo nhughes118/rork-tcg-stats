@@ -91,7 +91,7 @@ struct DeckEntriesView: View {
 
     var body: some View {
         let rows = model.dataset?.entries(for: cardKey, deckName: deckName, window: window) ?? []
-        HStack(spacing: 0) {
+        ZStack(alignment: .trailing) {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
@@ -111,7 +111,10 @@ struct DeckEntriesView: View {
             .padding(16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.trailing, (horizontalSizeClass == .regular && selected != nil) ? 361 : 0)
+        .transaction { $0.animation = nil }
         if horizontalSizeClass == .regular, let item = selected {
+            HStack(spacing: 0) {
             Divider()
             DecklistPane(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament, onOpenCard: { key in
                 reopen = item
@@ -120,7 +123,10 @@ struct DeckEntriesView: View {
                 withAnimation(.smooth(duration: 0.35)) { selected = nil }
             })
             .frame(width: 360)
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            .frame(width: 361)
+            .compositingGroup()
+            .transition(.move(edge: .trailing))
         }
         }
         .background { CanvasBackground() }

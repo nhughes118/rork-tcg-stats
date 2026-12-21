@@ -1,5 +1,6 @@
 package com.rork.tcgstatsandroid.ui.screens
 
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.offset
@@ -119,7 +120,7 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
 
     // One animation drives the list's right edge and the pane, so they move together.
     val paneOpen = wide && paneEntry != null
-    val paneMotion = tween<androidx.compose.ui.unit.Dp>(durationMillis = 420, easing = FastOutSlowInEasing)
+    val paneMotion = spring<androidx.compose.ui.unit.Dp>(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy, stiffness = 480f, visibilityThreshold = 0.5.dp)
     val listEnd = animateDpAsState(if (paneOpen) paneWidth + 1.dp else 0.dp, paneMotion, label = "listEnd")
     val paneOffset = animateDpAsState(if (paneOpen) 0.dp else paneWidth + 20.dp, paneMotion, label = "paneOffset")
     CanvasBackground(modifier) {

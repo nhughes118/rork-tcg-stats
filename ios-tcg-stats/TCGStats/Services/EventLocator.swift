@@ -147,29 +147,40 @@ nonisolated enum EventLocator {
     }
 
     /// How long the official Event Locator gets before the pokedata.ovh backup is used.
-    private static let officialBudget: Duration = .seconds(14)
+    private static let officialBudget: Duration = .seconds(8)
 
-    /// TCG League Cups, League Challenges and Prereleases near a point from pokedata.ovh (up to 4 pages of 100).
-    /// The service answers with a PHP warning before the JSON, so the body is trimmed to its first brace.
+    /// TCG events (Cups, Challenges, Prereleases and local league nights) for the next 30 days from pokedata.ovh.
+    /// Page 1 reveals the page count, then the rest load at the same time. The service prints a PHP warning
+    /// before its JSON, so each body is trimmed to its first brace.
     static func fetchPokeData(_ point: GeoPoint, rangeMiles: Int) async -> [EventPageLoader.Captured] {
-        var out: [EventPageLoader.Captured] = []
-        var page = 1
-        var totalPages = 1
-        while page <= min(totalPages, 4) {
-            let s = "https://pokedata.ovh/events/apiv2/_tcg/cups/challenges/pre/_latitude/\(point.latitude)/_longitude/\(point.longitude)"
-                + "/_radius/\(rangeMiles)/_unit/miles/_page/\(page)/"
-            guard let url = URL(string: s) else { break }
-            var request = URLRequest(url: url, timeoutInterval: 15)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let end = f.string(from: Date.now.addingTimeInterval(30 * 24 * 3600))
+        func page(_ n: Int) async -> (EventPageLoader.Captured, Int)? {
+            let s = "https://pokedata.ovh/events/apiv2/_tcg/_latitude/\(point.latitude)/_longitude/\(point.longitude)"
+                + "/_radius/\(rangeMiles)/_unit/miles/_end/\(end)/_page/\(n)/"
+            guard let url = URL(string: s) else { return nil }
+            var request = URLRequest(url: url, timeoutInterval: 12)
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,
-                  var body = String(data: data, encoding: .utf8),
-                  let brace = body.firstIndex(of: "{") else { break }
-            body = String(body[brace...])
-            out.append(EventPageLoader.Captured(url: s, body: body))
-            if let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-               let meta = root["metadata"] as? [String: Any], let n = meta["total_pages"] as? Int { totalPages = n }
-            page += 1
+                  let text = String(data: data, encoding: .utf8),
+                  let brace = text.firstIndex(of: "{") else { return nil }
+            let body = String(text[brace...])
+            var pages = 1
+            if n == 1, let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+               let meta = root["metadata"] as? [String: Any], let t = meta["total_pages"] as? Int { pages = t }
+            return (EventPageLoader.Captured(url: s, body: body), pages)
+        }
+        guard let first = await page(1) else { return [] }
+        var out = [first.0]
+        let last = min(first.1, 8)
+        if last >= 2 {
+            await withTaskGroup(of: EventPageLoader.Captured?.self) { group in
+                for n in 2...last { group.addTask { await page(n)?.0 } }
+                for await c in group { if let c { out.append(c) } }
+            }
         }
         print("[Events] pokedata.ovh: \(out.count) pages")
         return out
@@ -184,13 +195,17 @@ nonisolated enum EventLocator {
             return cached
         }
         let url = pageURL(latitude: point.latitude, longitude: point.longitude, rangeMiles: rangeMiles)
+        // Start the backup at the same time, so it is already loaded if the official site is slow.
+        let backupTask = Task.detached { await fetchPokeData(point, rangeMiles: rangeMiles) }
         var responses = await EventPageLoader().load(url, timeout: officialBudget)
         // The official site is the source of truth; if it never produced an event list in time, fail over to
         // pokedata.ovh, which keeps its own copy of the same events and searches by coordinates.
         if !responses.contains(where: { $0.url.localizedCaseInsensitiveContains("GetEventList") }) {
             print("[Events] official site gave no event list, trying pokedata.ovh")
-            let backup = await fetchPokeData(point, rangeMiles: rangeMiles)
+            let backup = await backupTask.value
             if !backup.isEmpty { responses = backup }
+        } else {
+            backupTask.cancel()
         }
         if responses.isEmpty {
             throw EventLocatorError(message: "Pokémon's event site didn't respond. Try again, or open it on Pokémon.com.")
@@ -307,6 +322,8 @@ nonisolated enum EventLocator {
     private static func makeEvent(_ o: [String: Any], parent: [String: Any]?, origin: GeoPoint) async -> LocalEvent? {
         guard let name = text(o, "name"),
               let startRaw = text(o, "start_datetime", "start_date", "startdate", "when") else { return nil }
+        // pokedata.ovh lists a few video game events under its TCG feed; the app shows TCG only.
+        if o["shop"] != nil, let product = text(o, "product"), product.lowercased() != "tcg" { return nil }
         let address = object(o, "address", "location")
         let group = object(o, "activityGroup", "activity_group", "store")
         let typeName = text(parent, "EventTypeName", "EvenTypeName", "EventBadge") ?? text(o, "EventType", "event_type") ?? text(o, "type")

@@ -17,6 +17,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import android.widget.FrameLayout
+import kotlinx.coroutines.awaitAll
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CompletableDeferred
@@ -417,32 +418,32 @@ object EventLocator {
     }
 
     /** How long the official Event Locator gets before the pokedata.ovh backup is used. */
-    private const val OFFICIAL_BUDGET_MS = 14_000L
+    private const val OFFICIAL_BUDGET_MS = 8_000L
 
     /**
-     * TCG League Cups, League Challenges and Prereleases near a point from pokedata.ovh (up to 4 pages of 100).
-     * The service answers with a PHP warning before the JSON, so each body is trimmed to its first brace.
+     * TCG events (Cups, Challenges, Prereleases and local league nights) for the next 30 days from pokedata.ovh.
+     * Page 1 reveals the page count, then the rest load at the same time. The service prints a PHP warning
+     * before its JSON, so each body is trimmed to its first brace.
      */
-    suspend fun fetchPokeData(point: GeoPoint, rangeMiles: Int): List<Captured> {
-        val out = mutableListOf<Captured>()
-        var page = 1
-        var totalPages = 1
-        while (page <= minOf(totalPages, 4)) {
-            val url = "https://pokedata.ovh/events/apiv2/_tcg/cups/challenges/pre/_latitude/${point.latitude}/_longitude/${point.longitude}" +
-                "/_radius/$rangeMiles/_unit/miles/_page/$page/"
-            val raw = withTimeoutOrNull(15_000L) { runCatching { LimitlessClient.httpGet(url, "application/json") }.getOrNull() } ?: break
+    suspend fun fetchPokeData(point: GeoPoint, rangeMiles: Int): List<Captured> = coroutineScope {
+        val end = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(System.currentTimeMillis() + 30L * 24 * 3600 * 1000))
+        suspend fun page(n: Int): Pair<Captured, Int>? {
+            val url = "https://pokedata.ovh/events/apiv2/_tcg/_latitude/${point.latitude}/_longitude/${point.longitude}" +
+                "/_radius/$rangeMiles/_unit/miles/_end/$end/_page/$n/"
+            val raw = withTimeoutOrNull(12_000L) { runCatching { LimitlessClient.httpGet(url, "application/json") }.getOrNull() } ?: return null
             val brace = raw.indexOf('{')
-            if (brace < 0) break
+            if (brace < 0) return null
             val body = raw.substring(brace)
-            out += Captured(url, body)
-            runCatching {
+            val pages = if (n == 1) runCatching {
                 LimitlessClient.json.parseToJsonElement(body).jsonObject["metadata"]?.jsonObject
                     ?.get("total_pages")?.jsonPrimitive?.intOrNull
-            }.getOrNull()?.let { totalPages = it }
-            page++
+            }.getOrNull() ?: 1 else 1
+            return Captured(url, body) to pages
         }
-        Log.d("Events", "pokedata.ovh: ${out.size} pages")
-        return out
+        val first = page(1) ?: return@coroutineScope emptyList()
+        val rest = (2..minOf(first.second, 8)).map { n -> async { page(n)?.first } }.awaitAll().filterNotNull()
+        Log.d("Events", "pokedata.ovh: ${1 + rest.size} pages")
+        listOf(first.first) + rest
     }
 
     suspend fun search(activity: Activity, point: GeoPoint, rangeMiles: Int): List<LocalEvent> = withContext(Dispatchers.IO) {
@@ -451,13 +452,17 @@ object EventLocator {
             Log.d("Events", "cache hit: ${cached.size} events")
             return@withContext cached
         }
+        // Start the backup at the same time, so it is already loaded if the official site is slow.
+        val backupJob = async { fetchPokeData(point, rangeMiles) }
         var responses = fetchResponses(activity, pageUrl(point.latitude, point.longitude, rangeMiles), OFFICIAL_BUDGET_MS)
         // The official site is the source of truth; if it never produced an event list in time, fail over to
         // pokedata.ovh, which keeps its own copy of the same events and searches by coordinates.
         if (responses.none { it.url.contains("GetEventList", true) }) {
             Log.d("Events", "official site gave no event list, trying pokedata.ovh")
-            val backup = fetchPokeData(point, rangeMiles)
+            val backup = backupJob.await()
             if (backup.isNotEmpty()) responses = backup
+        } else {
+            backupJob.cancel()
         }
         if (responses.isEmpty()) throw EventLocatorException("Pokémon's event site didn't respond. Try again, or open it on Pokémon.com.")
         val prefs = activity.getSharedPreferences("events_zones", Context.MODE_PRIVATE)
@@ -557,6 +562,8 @@ object EventLocator {
     private suspend fun toEvent(o: JsonObject, parent: JsonObject?, origin: GeoPoint, prefs: SharedPreferences?): LocalEvent? {
         val name = o.text("name") ?: return null
         val startRaw = o.text("start_datetime", "start_date", "startdate", "when") ?: return null
+        // pokedata.ovh lists a few video game events under its TCG feed; the app shows TCG only.
+        if (o.containsKey("shop")) o.text("product")?.let { if (!it.equals("tcg", true)) return null }
         val address = o.obj("address", "location")
         val group = o.obj("activityGroup", "activity_group", "store")
         val typeName = parent?.text("EventTypeName", "EvenTypeName", "EventBadge") ?: o.text("EventType", "event_type") ?: o.text("type")

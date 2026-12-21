@@ -98,6 +98,9 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val paneWidth = minOf((LocalConfiguration.current.screenWidthDp * 0.55f).dp, 400.dp)
     val paneEntry = extraEntry ?: selected
+    // Keep the last entry while the pane slides out, so its content leaves with it.
+    var lastPaneEntry by remember { mutableStateOf(paneEntry) }
+    if (paneEntry != null) lastPaneEntry = paneEntry
     var loadingListId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tournament, scope) {
         val t = tournament ?: return@LaunchedEffect
@@ -282,7 +285,7 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
                 AnimatedVisibility(visible = paneEntry != null, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut()) {
                     Row(Modifier.fillMaxHeight()) {
                         VerticalDivider()
-                        paneEntry?.let { entry ->
+                        lastPaneEntry?.let { entry ->
                             DecklistContent(entry, highlightKey = cardKey, tournamentName = tournament?.name, onOpenCard = actions.openCard, onDismiss = { if (extraEntry != null) extraEntry = null else selectedId = null }, inPane = true, modifier = Modifier.width(paneWidth).fillMaxHeight().background(Palette.Canvas))
                         }
                     }

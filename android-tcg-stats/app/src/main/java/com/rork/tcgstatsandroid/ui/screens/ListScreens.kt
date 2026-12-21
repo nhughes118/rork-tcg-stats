@@ -127,6 +127,9 @@ fun DeckEntriesScreen(
     // Unfolded foldables and tablets are wide enough for the decklist as a right-hand pane.
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val paneWidth = minOf((LocalConfiguration.current.screenWidthDp * 0.55f).dp, 400.dp)
+    // Keep the last entry while the pane slides out, so its content leaves with it.
+    var lastSelected by remember { mutableStateOf(selected) }
+    if (selected != null) lastSelected = selected
     CanvasBackground(modifier) {
         Row(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f)) {
@@ -151,7 +154,7 @@ fun DeckEntriesScreen(
                 AnimatedVisibility(visible = selected != null, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut()) {
                     Row(Modifier.fillMaxHeight()) {
                         VerticalDivider()
-                        selected?.let { (tournamentName, entry) ->
+                        lastSelected?.let { (tournamentName, entry) ->
                             DecklistContent(entry, highlightKey = cardKey, tournamentName = tournamentName, onOpenCard = actions.openCard, onDismiss = { selectedIndex = null }, inPane = true, modifier = Modifier.width(paneWidth).fillMaxHeight().background(Palette.Canvas))
                         }
                     }

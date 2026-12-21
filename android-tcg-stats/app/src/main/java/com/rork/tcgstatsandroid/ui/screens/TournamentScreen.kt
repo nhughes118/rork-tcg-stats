@@ -1,5 +1,7 @@
 package com.rork.tcgstatsandroid.ui.screens
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -118,11 +120,19 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
     // One animation drives the list's right edge and the pane, so they move together.
     val paneOpen = wide && paneEntry != null
     val paneMotion = tween<androidx.compose.ui.unit.Dp>(durationMillis = 420, easing = FastOutSlowInEasing)
-    val listEnd by animateDpAsState(if (paneOpen) paneWidth + 1.dp else 0.dp, paneMotion, label = "listEnd")
-    val paneOffset by animateDpAsState(if (paneOpen) 0.dp else paneWidth + 20.dp, paneMotion, label = "paneOffset")
+    val listEnd = animateDpAsState(if (paneOpen) paneWidth + 1.dp else 0.dp, paneMotion, label = "listEnd")
+    val paneOffset = animateDpAsState(if (paneOpen) 0.dp else paneWidth + 20.dp, paneMotion, label = "paneOffset")
     CanvasBackground(modifier) {
         Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(end = listEnd)) {
+        // Animated values are read only during layout, so the list and pane are not
+        // recomposed on every frame of the slide.
+        Column(
+            Modifier.fillMaxSize().layout { measurable, constraints ->
+                val width = (constraints.maxWidth - listEnd.value.roundToPx()).coerceAtLeast(0)
+                val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                layout(constraints.maxWidth, placeable.height) { placeable.place(0, 0) }
+            },
+        ) {
             DetailTopBar(tournament?.name ?: "Tournament", onBack = actions.back)
             if (tournament == null) {
                 Column(
@@ -291,7 +301,7 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
             }
         }
             if (wide && lastPaneEntry != null) {
-                Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight().offset(x = paneOffset)) {
+                Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight().offset { IntOffset(paneOffset.value.roundToPx(), 0) }) {
                         VerticalDivider()
                         lastPaneEntry?.let { entry ->
                             DecklistContent(entry, highlightKey = cardKey, tournamentName = tournament?.name, onOpenCard = actions.openCard, onDismiss = { if (extraEntry != null) extraEntry = null else selectedId = null }, inPane = true, modifier = Modifier.width(paneWidth).fillMaxHeight().background(Palette.Canvas))

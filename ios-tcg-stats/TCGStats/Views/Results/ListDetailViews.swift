@@ -91,7 +91,6 @@ struct DeckEntriesView: View {
 
     var body: some View {
         let rows = model.dataset?.entries(for: cardKey, deckName: deckName, window: window) ?? []
-        GeometryReader { geo in
         HStack(spacing: 0) {
         ScrollView {
             VStack(spacing: 0) {
@@ -114,33 +113,28 @@ struct DeckEntriesView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         if horizontalSizeClass == .regular, let item = selected {
             Divider()
-            DecklistSheet(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament, onOpenCard: { key in
+            DecklistPane(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament, onOpenCard: { key in
                 reopen = item
                 model.push(.card(key))
             }, onClose: {
                 selected = nil
             })
-            .frame(width: min(430, max(300, geo.size.width * 0.45)))
+            .frame(width: 360)
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
-        }
-        .animation(.snappy, value: selected?.id)
         }
         .background { CanvasBackground() }
         .navigationTitle(deckName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .sheet(item: Binding<SelectedEntry?>(
-            get: { horizontalSizeClass == .regular ? nil : selected },
-            set: { if horizontalSizeClass != .regular { selected = $0 } }
-        ), onDismiss: openPendingCard) { item in
+        .modifier(DecklistSheetModifier(enabled: horizontalSizeClass != .regular, item: $selected, onDismiss: openPendingCard) { item in
             DecklistSheet(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament) { key in
                 reopen = item
                 pendingCardKey = key
                 selected = nil
             }
             .presentationDetents([.medium, .large])
-        }
+        })
         .onAppear {
             guard let item = reopen else { return }
             reopen = nil
@@ -155,16 +149,30 @@ struct DeckEntriesView: View {
     }
 }
 
+/// Attaches the decklist sheet only when enabled (narrow screens). On wide screens the
+/// decklist is shown as a pane instead, and no sheet modifier touches the selection at all.
+struct DecklistSheetModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
+    let enabled: Bool
+    @Binding var item: Item?
+    var onDismiss: (() -> Void)? = nil
+    let content: (Item) -> SheetContent
+
+    @ViewBuilder func body(content view: Content) -> some View {
+        if enabled {
+            view.sheet(item: $item, onDismiss: onDismiss) { content($0) }
+        } else {
+            view
+        }
+    }
+}
+
 /// Full decklist with the scanned card highlighted.
-struct DecklistSheet: View {
-    @Environment(\.dismiss) private var dismiss
+struct DecklistContent: View {
     let entry: PlayerEntry
     let highlightKey: String
     let tournamentName: String?
     /// Opens the tapped card's results; the host re-presents this list on back.
     var onOpenCard: ((String) -> Void)? = nil
-    /// Closes the pane when shown inline on a wide screen instead of as a sheet.
-    var onClose: (() -> Void)? = nil
     @State private var didCopy: Bool = false
     @State private var copyTask: Task<Void, Never>?
     @State private var tab: SheetTab = .decklist
@@ -177,45 +185,29 @@ struct DecklistSheet: View {
     private var labsRef: (tournament: String, player: Int)? { LabsLimitless.playerRef(entryID: entry.id) }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if labsRef != nil {
-                    Section {
-                        Picker("View", selection: Binding(
-                            get: { tab },
-                            set: { value in withAnimation(.snappy) { tab = value } }
-                        )) {
-                            Text("Decklist").tag(SheetTab.decklist)
-                            Text("Matches").tag(SheetTab.matches)
-                        }
-                        .pickerStyle(.segmented)
-                        .sensoryFeedback(.selection, trigger: tab)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                        .listRowBackground(Color.clear)
+        List {
+            if labsRef != nil {
+                Section {
+                    Picker("View", selection: Binding(
+                        get: { tab },
+                        set: { value in withAnimation(.snappy) { tab = value } }
+                    )) {
+                        Text("Decklist").tag(SheetTab.decklist)
+                        Text("Matches").tag(SheetTab.matches)
                     }
-                }
-                if tab == .matches {
-                    matchesContent
-                } else {
-                    decklistContent
+                    .pickerStyle(.segmented)
+                    .sensoryFeedback(.selection, trigger: tab)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                    .listRowBackground(Color.clear)
                 }
             }
-            .navigationTitle(entry.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    ShareLink(item: shareText) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .disabled(entry.cards.isEmpty)
-                    .accessibilityLabel("Share decklist")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { if let onClose { onClose() } else { dismiss() } }
-                }
+            if tab == .matches {
+                matchesContent
+            } else {
+                decklistContent
             }
-            .task(id: tab) { await loadMatches() }
         }
+        .task(id: tab) { await loadMatches() }
         .sensoryFeedback(.success, trigger: didCopy) { _, new in new }
         .onDisappear { copyTask?.cancel() }
     }
@@ -337,6 +329,75 @@ struct DecklistSheet: View {
             withAnimation(.spring(duration: 0.3)) { didCopy = false }
         }
     }
+}
+
+
+/// Decklist as a bottom sheet (narrow screens), with its own navigation bar.
+struct DecklistSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let entry: PlayerEntry
+    let highlightKey: String
+    let tournamentName: String?
+    var onOpenCard: ((String) -> Void)? = nil
+    var onClose: (() -> Void)? = nil
+
+    var body: some View {
+        NavigationStack {
+            DecklistContent(entry: entry, highlightKey: highlightKey, tournamentName: tournamentName, onOpenCard: onOpenCard)
+                .navigationTitle(entry.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ShareLink(item: shareText) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .disabled(entry.cards.isEmpty)
+                        .accessibilityLabel("Share decklist")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+    }
+
+    private var shareText: String { "\(entry.deckName) — \(entry.name)\n\n\(entry.exportText)" }
+}
+
+/// Decklist as a right-hand pane (wide screens). Deliberately has no NavigationStack of its
+/// own: nesting one inside the host's navigation stack corrupts the outer stack's path state.
+struct DecklistPane: View {
+    let entry: PlayerEntry
+    let highlightKey: String
+    let tournamentName: String?
+    var onOpenCard: ((String) -> Void)? = nil
+    var onClose: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                ShareLink(item: shareText) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .disabled(entry.cards.isEmpty)
+                .accessibilityLabel("Share decklist")
+                .frame(width: 44, alignment: .leading)
+                Text(entry.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                Button("Done") { onClose?() }
+                    .frame(width: 44, alignment: .trailing)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            Divider().overlay(Theme.hairline)
+            DecklistContent(entry: entry, highlightKey: highlightKey, tournamentName: tournamentName, onOpenCard: onOpenCard)
+        }
+        .background(Color(uiColor: .systemBackground))
+    }
+
+    private var shareText: String { "\(entry.deckName) — \(entry.name)\n\n\(entry.exportText)" }
 }
 
 private struct MatchRow: View {

@@ -97,7 +97,7 @@ struct DeckEntriesView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider().overlay(Theme.hairline).padding(.leading, 56) }
                     Button {
-                        selected = SelectedEntry(entry: row.1, tournament: row.0.name)
+                        withAnimation(.smooth(duration: 0.35)) { selected = SelectedEntry(entry: row.1, tournament: row.0.name) }
                     } label: {
                         FinisherRow(entry: row.1, subtitle: row.0.name)
                     }
@@ -117,7 +117,7 @@ struct DeckEntriesView: View {
                 reopen = item
                 model.push(.card(key))
             }, onClose: {
-                selected = nil
+                withAnimation(.smooth(duration: 0.35)) { selected = nil }
             })
             .frame(width: 360)
             .transition(.move(edge: .trailing).combined(with: .opacity))

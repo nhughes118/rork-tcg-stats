@@ -173,7 +173,7 @@ struct TournamentDetailView: View {
                 reopenEntry = entry
                 model.push(.card(key))
             }, onClose: {
-                selectedEntry = nil
+                withAnimation(.smooth(duration: 0.35)) { selectedEntry = nil }
             })
             .frame(width: 360)
             .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -216,7 +216,7 @@ struct TournamentDetailView: View {
                     Task {
                         let cards = (try? await TournamentStandings.decklist(listID)) ?? []
                         loadingListID = nil
-                        if !cards.isEmpty { selectedEntry = standing.asEntry(tournamentID: tournamentID, cards: cards) }
+                        if !cards.isEmpty { withAnimation(.smooth(duration: 0.35)) { selectedEntry = standing.asEntry(tournamentID: tournamentID, cards: cards) } }
                     }
                 } label: {
                     FinisherRow(entry: entry, subtitle: loadingListID == listID ? "Loading decklist…" : nil)

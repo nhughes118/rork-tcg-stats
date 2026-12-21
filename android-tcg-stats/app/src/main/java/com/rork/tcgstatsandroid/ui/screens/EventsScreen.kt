@@ -111,7 +111,7 @@ sealed interface EventsPhase {
 data class EventsUiState(
     val query: String = "",
     val range: Int = 25,
-    val game: EventGameFilter = EventGameFilter.All,
+    val game: EventGameFilter = EventGameFilter.Tcg, // only TCG events are shown
     val type: EventTypeFilter = EventTypeFilter.All,
     val phase: EventsPhase = EventsPhase.Idle,
 )
@@ -122,7 +122,6 @@ class EventsViewModel(app: Application) : AndroidViewModel(app) {
         EventsUiState(
             query = prefs.getString(KEY_QUERY, "") ?: "",
             range = prefs.getInt(KEY_RANGE, 25).takeIf { it in EventLocator.distanceOptions } ?: 25,
-            game = EventGameFilter.entries.firstOrNull { it.name == prefs.getString(KEY_GAME, null) } ?: EventGameFilter.All,
             type = EventTypeFilter.entries.firstOrNull { it.name == prefs.getString(KEY_TYPE, null) } ?: EventTypeFilter.All,
         )
     )
@@ -135,11 +134,6 @@ class EventsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(range = range) }
         prefs.edit().putInt(KEY_RANGE, range).apply()
         if (_state.value.phase !is EventsPhase.Idle && activity != null) search(activity)
-    }
-
-    fun setGame(value: EventGameFilter) {
-        _state.update { it.copy(game = value) }
-        prefs.edit().putString(KEY_GAME, value.name).apply()
     }
 
     fun setType(value: EventTypeFilter) {
@@ -256,8 +250,6 @@ fun EventsScreen(modifier: Modifier = Modifier, vm: EventsViewModel = viewModel(
                     onQuery = vm::setQuery,
                     range = state.range,
                     onRange = { vm.setRange(it, activity) },
-                    game = state.game,
-                    onGame = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); vm.setGame(it) },
                     type = state.type,
                     onType = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); vm.setType(it) },
                     loading = state.phase is EventsPhase.Loading,
@@ -284,7 +276,7 @@ fun EventsScreen(modifier: Modifier = Modifier, vm: EventsViewModel = viewModel(
                                 icon = Icons.Filled.EventBusy,
                                 title = "No events found",
                                 message = "Nothing within ${state.range} mi of ${phase.place.label}" +
-                                    (if ((state.game != EventGameFilter.All || state.type != EventTypeFilter.All) && phase.events.isNotEmpty()) {
+                                    (if ((state.type != EventTypeFilter.All) && phase.events.isNotEmpty()) {
                                         " matching ${filterDescription(state.game, state.type)}. ${phase.events.size} other event${if (phase.events.size == 1) "" else "s"} hidden by filters."
                                     } else ". Try a wider distance."),
                                 primary = null,
@@ -363,8 +355,6 @@ private fun SearchCard(
     onQuery: (String) -> Unit,
     range: Int,
     onRange: (Int) -> Unit,
-    game: EventGameFilter,
-    onGame: (EventGameFilter) -> Unit,
     type: EventTypeFilter,
     onType: (EventTypeFilter) -> Unit,
     loading: Boolean,
@@ -425,15 +415,6 @@ private fun SearchCard(
             onSelect = onRange,
             modifier = Modifier.fillMaxWidth(),
         )
-        FilterRow("Game") {
-            SegmentedPicker(
-                options = EventGameFilter.entries,
-                selected = game,
-                label = { it.label },
-                onSelect = onGame,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
         FilterRow("Type") {
             SegmentedPicker(
                 options = EventTypeFilter.entries,

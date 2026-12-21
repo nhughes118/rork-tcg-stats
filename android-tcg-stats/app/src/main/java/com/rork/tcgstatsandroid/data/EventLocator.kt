@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -415,13 +416,49 @@ object EventLocator {
         }
     }
 
+    /** How long the official Event Locator gets before the pokedata.ovh backup is used. */
+    private const val OFFICIAL_BUDGET_MS = 14_000L
+
+    /**
+     * TCG League Cups, League Challenges and Prereleases near a point from pokedata.ovh (up to 4 pages of 100).
+     * The service answers with a PHP warning before the JSON, so each body is trimmed to its first brace.
+     */
+    suspend fun fetchPokeData(point: GeoPoint, rangeMiles: Int): List<Captured> {
+        val out = mutableListOf<Captured>()
+        var page = 1
+        var totalPages = 1
+        while (page <= minOf(totalPages, 4)) {
+            val url = "https://pokedata.ovh/events/apiv2/_tcg/cups/challenges/pre/_latitude/${point.latitude}/_longitude/${point.longitude}" +
+                "/_radius/$rangeMiles/_unit/miles/_page/$page/"
+            val raw = withTimeoutOrNull(15_000L) { runCatching { LimitlessClient.httpGet(url, "application/json") }.getOrNull() } ?: break
+            val brace = raw.indexOf('{')
+            if (brace < 0) break
+            val body = raw.substring(brace)
+            out += Captured(url, body)
+            runCatching {
+                LimitlessClient.json.parseToJsonElement(body).jsonObject["metadata"]?.jsonObject
+                    ?.get("total_pages")?.jsonPrimitive?.intOrNull
+            }.getOrNull()?.let { totalPages = it }
+            page++
+        }
+        Log.d("Events", "pokedata.ovh: ${out.size} pages")
+        return out
+    }
+
     suspend fun search(activity: Activity, point: GeoPoint, rangeMiles: Int): List<LocalEvent> = withContext(Dispatchers.IO) {
         val key = searchKey(point, rangeMiles)
         readSearchCache(activity, key)?.let { cached ->
             Log.d("Events", "cache hit: ${cached.size} events")
             return@withContext cached
         }
-        val responses = fetchResponses(activity, pageUrl(point.latitude, point.longitude, rangeMiles))
+        var responses = fetchResponses(activity, pageUrl(point.latitude, point.longitude, rangeMiles), OFFICIAL_BUDGET_MS)
+        // The official site is the source of truth; if it never produced an event list in time, fail over to
+        // pokedata.ovh, which keeps its own copy of the same events and searches by coordinates.
+        if (responses.none { it.url.contains("GetEventList", true) }) {
+            Log.d("Events", "official site gave no event list, trying pokedata.ovh")
+            val backup = fetchPokeData(point, rangeMiles)
+            if (backup.isNotEmpty()) responses = backup
+        }
         if (responses.isEmpty()) throw EventLocatorException("Pokémon's event site didn't respond. Try again, or open it on Pokémon.com.")
         val prefs = activity.getSharedPreferences("events_zones", Context.MODE_PRIVATE)
         val events = withContext(Dispatchers.Default) { parse(responses, point, rangeMiles, prefs) }
@@ -522,7 +559,7 @@ object EventLocator {
         val startRaw = o.text("start_datetime", "start_date", "startdate", "when") ?: return null
         val address = o.obj("address", "location")
         val group = o.obj("activityGroup", "activity_group", "store")
-        val typeName = parent?.text("EventTypeName", "EvenTypeName", "EventBadge") ?: o.text("EventType", "event_type")
+        val typeName = parent?.text("EventTypeName", "EvenTypeName", "EventBadge") ?: o.text("EventType", "event_type") ?: o.text("type")
 
         val lat = address?.number("latitude", "lat") ?: o.number("latitude", "lat")
         val lng = address?.number("longitude", "lng", "lon") ?: o.number("longitude", "lng", "lon")
@@ -541,8 +578,10 @@ object EventLocator {
             ?: (if (validCoords) venueZone(lat!!, lng!!, prefs) else null)
         val (millis, hasTime) = parseDate(startRaw, zone?.id ?: tzField) ?: (null to false)
 
-        val venue = address?.text("name", "venue_name") ?: o.text("VenueName", "venue_name") ?: group?.text("display_name", "name")
+        val venue = address?.text("name", "venue_name") ?: o.text("VenueName", "venue_name") ?: group?.text("display_name", "name") ?: o.text("shop")
+        // pokedata.ovh (it has a "shop") already puts the whole address in street_address.
         val fullAddress = address?.text("full_address", "formatted_address")
+            ?: (if (o.containsKey("shop")) o.text("street_address") else null)
             ?: listOfNotNull(
                 o.text("StreetAddress", "street_address") ?: address?.text("street_address", "address1"),
                 o.text("City") ?: address?.text("city"),

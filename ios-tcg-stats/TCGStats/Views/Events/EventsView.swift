@@ -46,7 +46,8 @@ final class EventsModel {
 struct EventsView: View {
     @AppStorage("events_query") private var query: String = ""
     @AppStorage("events_range") private var range: Int = 25
-    @AppStorage("events_game") private var gameFilter: EventGameFilter = .all
+    /// Only TCG events are shown.
+    private let gameFilter: EventGameFilter = .tcg
     @AppStorage("events_type") private var typeFilter: EventTypeFilter = .all
     @State private var model = EventsModel()
     @State private var selected: LocalEvent?
@@ -159,13 +160,6 @@ struct EventsView: View {
                 model.search(query, range: range)
             }
 
-            filterRow("Game") {
-                Picker("Game", selection: $gameFilter.animation(.snappy)) {
-                    ForEach(EventGameFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
-
             filterRow("Type") {
                 Picker("Type", selection: $typeFilter.animation(.snappy)) {
                     ForEach(EventTypeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -173,7 +167,6 @@ struct EventsView: View {
                 .pickerStyle(.segmented)
             }
             .sensoryFeedback(.selection, trigger: typeFilter)
-            .sensoryFeedback(.selection, trigger: gameFilter)
         }
         .padding(14)
         .cardSurface()
@@ -193,7 +186,6 @@ struct EventsView: View {
 
     private var filterDescription: String {
         var parts: [String] = []
-        if let g = gameFilter.game { parts.append(g.rawValue) }
         switch typeFilter {
         case .all: break
         case .cp: parts.append("Championship Points (Challenges & Cups)")
@@ -228,7 +220,7 @@ struct EventsView: View {
                          retry: { model.search(query, range: range) }, url: point.map(pokemonURL))
         case .loaded(let point, let events):
             if visible.isEmpty {
-                let filtered = gameFilter != .all || typeFilter != .all
+                let filtered = typeFilter != .all
                 let extra = filtered && !events.isEmpty
                     ? " matching \(filterDescription). \(events.count) other event\(events.count == 1 ? "" : "s") hidden by filters."
                     : ". Try a wider distance."

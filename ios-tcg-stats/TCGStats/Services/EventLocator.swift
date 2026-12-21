@@ -146,6 +146,35 @@ nonisolated enum EventLocator {
         }
     }
 
+    /// How long the official Event Locator gets before the pokedata.ovh backup is used.
+    private static let officialBudget: Duration = .seconds(14)
+
+    /// TCG League Cups, League Challenges and Prereleases near a point from pokedata.ovh (up to 4 pages of 100).
+    /// The service answers with a PHP warning before the JSON, so the body is trimmed to its first brace.
+    static func fetchPokeData(_ point: GeoPoint, rangeMiles: Int) async -> [EventPageLoader.Captured] {
+        var out: [EventPageLoader.Captured] = []
+        var page = 1
+        var totalPages = 1
+        while page <= min(totalPages, 4) {
+            let s = "https://pokedata.ovh/events/apiv2/_tcg/cups/challenges/pre/_latitude/\(point.latitude)/_longitude/\(point.longitude)"
+                + "/_radius/\(rangeMiles)/_unit/miles/_page/\(page)/"
+            guard let url = URL(string: s) else { break }
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  var body = String(data: data, encoding: .utf8),
+                  let brace = body.firstIndex(of: "{") else { break }
+            body = String(body[brace...])
+            out.append(EventPageLoader.Captured(url: s, body: body))
+            if let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+               let meta = root["metadata"] as? [String: Any], let n = meta["total_pages"] as? Int { totalPages = n }
+            page += 1
+        }
+        print("[Events] pokedata.ovh: \(out.count) pages")
+        return out
+    }
+
     @MainActor
     static func search(near point: GeoPoint, rangeMiles: Int) async throws -> [LocalEvent] {
         let key = searchKey(point, rangeMiles)
@@ -155,7 +184,14 @@ nonisolated enum EventLocator {
             return cached
         }
         let url = pageURL(latitude: point.latitude, longitude: point.longitude, rangeMiles: rangeMiles)
-        let responses = await EventPageLoader().load(url)
+        var responses = await EventPageLoader().load(url, timeout: officialBudget)
+        // The official site is the source of truth; if it never produced an event list in time, fail over to
+        // pokedata.ovh, which keeps its own copy of the same events and searches by coordinates.
+        if !responses.contains(where: { $0.url.localizedCaseInsensitiveContains("GetEventList") }) {
+            print("[Events] official site gave no event list, trying pokedata.ovh")
+            let backup = await fetchPokeData(point, rangeMiles: rangeMiles)
+            if !backup.isEmpty { responses = backup }
+        }
         if responses.isEmpty {
             throw EventLocatorError(message: "Pokémon's event site didn't respond. Try again, or open it on Pokémon.com.")
         }
@@ -273,7 +309,7 @@ nonisolated enum EventLocator {
               let startRaw = text(o, "start_datetime", "start_date", "startdate", "when") else { return nil }
         let address = object(o, "address", "location")
         let group = object(o, "activityGroup", "activity_group", "store")
-        let typeName = text(parent, "EventTypeName", "EvenTypeName", "EventBadge") ?? text(o, "EventType", "event_type")
+        let typeName = text(parent, "EventTypeName", "EvenTypeName", "EventBadge") ?? text(o, "EventType", "event_type") ?? text(o, "type")
 
         let lat = number(address, "latitude", "lat") ?? number(o, "latitude", "lat")
         let lng = number(address, "longitude", "lng", "lon") ?? number(o, "longitude", "lng", "lon")
@@ -301,13 +337,16 @@ nonisolated enum EventLocator {
         let zone: TimeZone? = explicit ? nil : resolved
         let parsed = parseDate(startRaw, zone: zone?.identifier ?? tzField)
 
-        let venue = text(address, "name", "venue_name") ?? text(o, "VenueName", "venue_name") ?? text(group, "display_name", "name")
+        let venue = text(address, "name", "venue_name") ?? text(o, "VenueName", "venue_name") ?? text(group, "display_name", "name") ?? text(o, "shop")
         let cityLine = [text(o, "State") ?? text(address, "state"), text(o, "PostalCode") ?? text(address, "postal_code")]
             .compactMap { $0 }.joined(separator: " ")
         let composed = [text(o, "StreetAddress", "street_address") ?? text(address, "street_address", "address1"),
                         text(o, "City") ?? text(address, "city"),
                         cityLine.isEmpty ? nil : cityLine].compactMap { $0 }.joined(separator: ", ")
-        let fullAddress = text(address, "full_address", "formatted_address") ?? (composed.isEmpty ? nil : composed)
+        // pokedata.ovh (it has a "shop") already puts the whole address in street_address.
+        let fullAddress = text(address, "full_address", "formatted_address")
+            ?? (o["shop"] != nil ? text(o, "street_address") : nil)
+            ?? (composed.isEmpty ? nil : composed)
 
         var products: [String] = []
         if let p = field(o, ["products", "product"]) { collectStrings(p, into: &products) }

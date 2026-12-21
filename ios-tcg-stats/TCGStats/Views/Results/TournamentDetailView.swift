@@ -174,7 +174,7 @@ struct TournamentDetailView: View {
         .animation(.decklistPane, value: paneOpen)
         if horizontalSizeClass == .regular, let entry = selectedEntry ?? paneShown {
             HStack(spacing: 0) {
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(width: 1).padding(.vertical, 16)
             DecklistPane(entry: entry, highlightKey: cardKey, tournamentName: tournament?.name, onOpenCard: { key in
                 reopenEntry = entry
                 model.push(.card(key))
@@ -184,8 +184,6 @@ struct TournamentDetailView: View {
             .frame(width: 360)
             }
             .frame(width: 361)
-            .background { CanvasBackground() }
-            .shadow(color: .black.opacity(paneOpen ? 0.06 : 0), radius: 12, x: -4)
             .offset(x: paneOpen ? 0 : 380)
             .animation(.decklistPane, value: paneOpen)
             .allowsHitTesting(paneOpen)

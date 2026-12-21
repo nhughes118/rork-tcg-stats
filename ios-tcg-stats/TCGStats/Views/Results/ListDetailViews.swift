@@ -118,7 +118,7 @@ struct DeckEntriesView: View {
         .animation(.decklistPane, value: paneOpen)
         if horizontalSizeClass == .regular, let item = selected ?? paneShown {
             HStack(spacing: 0) {
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(width: 1).padding(.vertical, 16)
             DecklistPane(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament, onOpenCard: { key in
                 reopen = item
                 model.push(.card(key))
@@ -128,8 +128,6 @@ struct DeckEntriesView: View {
             .frame(width: 360)
             }
             .frame(width: 361)
-            .background { CanvasBackground() }
-            .shadow(color: .black.opacity(paneOpen ? 0.06 : 0), radius: 12, x: -4)
             .offset(x: paneOpen ? 0 : 380)
             .animation(.decklistPane, value: paneOpen)
             .allowsHitTesting(paneOpen)
@@ -360,6 +358,7 @@ struct DecklistSheet: View {
     var body: some View {
         NavigationStack {
             DecklistContent(entry: entry, highlightKey: highlightKey, tournamentName: tournamentName, onOpenCard: onOpenCard)
+                .background { CanvasBackground() }
                 .navigationTitle(entry.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -410,7 +409,6 @@ struct DecklistPane: View {
             Divider().overlay(Theme.hairline)
             DecklistContent(entry: entry, highlightKey: highlightKey, tournamentName: tournamentName, onOpenCard: onOpenCard)
         }
-        .background { CanvasBackground() }
     }
 
     private var shareText: String { "\(entry.deckName) — \(entry.name)\n\n\(entry.exportText)" }

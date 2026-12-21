@@ -76,13 +76,15 @@ struct PressableStyle: ButtonStyle {
 
 /// Canvas background with the faint ball motif in the top-right corner.
 struct CanvasBackground: View {
+    var showMotif: Bool = true
     var body: some View {
         Theme.canvas
             .overlay(alignment: .topTrailing) {
                 BallMotif()
                     .frame(width: 260, height: 260)
                     .offset(x: 90, y: -70)
-                    .opacity(0.22)
+                    .opacity(showMotif ? 0.22 : 0)
+                    .animation(.easeInOut(duration: 0.3), value: showMotif)
                     .allowsHitTesting(false)
             }
             .ignoresSafeArea()

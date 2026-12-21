@@ -174,7 +174,7 @@ struct TournamentDetailView: View {
         .animation(.decklistPane, value: paneOpen)
         if horizontalSizeClass == .regular, let entry = selectedEntry ?? paneShown {
             HStack(spacing: 0) {
-            Rectangle().fill(Theme.hairline).frame(width: 1).padding(.vertical, 16)
+            Rectangle().fill(Color.black.opacity(0.1)).frame(width: 1).padding(.vertical, 16)
             DecklistPane(entry: entry, highlightKey: cardKey, tournamentName: tournament?.name, onOpenCard: { key in
                 reopenEntry = entry
                 model.push(.card(key))
@@ -192,7 +192,7 @@ struct TournamentDetailView: View {
         }
         }
         .onChange(of: selectedEntry?.id) { if let value = selectedEntry { paneShown = value } }
-        .background { CanvasBackground() }
+        .background { CanvasBackground(showMotif: !paneOpen) }
         .navigationTitle(tournament?.name ?? "Tournament")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)

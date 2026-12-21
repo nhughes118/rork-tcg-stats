@@ -207,6 +207,7 @@ struct DecklistContent: View {
                 decklistContent
             }
         }
+        .scrollContentBackground(.hidden)
         .task(id: tab) { await loadMatches() }
         .sensoryFeedback(.success, trigger: didCopy) { _, new in new }
         .onDisappear { copyTask?.cancel() }
@@ -394,7 +395,7 @@ struct DecklistPane: View {
             Divider().overlay(Theme.hairline)
             DecklistContent(entry: entry, highlightKey: highlightKey, tournamentName: tournamentName, onOpenCard: onOpenCard)
         }
-        .background(Color(uiColor: .systemBackground))
+        .background { CanvasBackground() }
     }
 
     private var shareText: String { "\(entry.deckName) — \(entry.name)\n\n\(entry.exportText)" }

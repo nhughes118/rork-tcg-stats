@@ -1,5 +1,11 @@
 package com.rork.tcgstatsandroid.ui.screens
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -130,9 +136,14 @@ fun DeckEntriesScreen(
     // Keep the last entry while the pane slides out, so its content leaves with it.
     var lastSelected by remember { mutableStateOf(selected) }
     if (selected != null) lastSelected = selected
+    // One animation drives the list's right edge and the pane, so they move together.
+    val paneOpen = wide && selected != null
+    val paneMotion = tween<androidx.compose.ui.unit.Dp>(durationMillis = 420, easing = FastOutSlowInEasing)
+    val listEnd by animateDpAsState(if (paneOpen) paneWidth + 1.dp else 0.dp, paneMotion, label = "listEnd")
+    val paneOffset by animateDpAsState(if (paneOpen) 0.dp else paneWidth + 20.dp, paneMotion, label = "paneOffset")
     CanvasBackground(modifier) {
-        Row(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f)) {
+        Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(end = listEnd)) {
             DetailTopBar(deckName, onBack = actions.back)
             LazyColumn(Modifier.navigationBarsPadding(), contentPadding = listPadding) {
                 item {
@@ -150,14 +161,12 @@ fun DeckEntriesScreen(
                 }
             }
         }
-            if (wide) {
-                AnimatedVisibility(visible = selected != null, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut()) {
-                    Row(Modifier.fillMaxHeight()) {
+            if (wide && lastSelected != null) {
+                Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight().offset(x = paneOffset)) {
                         VerticalDivider()
                         lastSelected?.let { (tournamentName, entry) ->
                             DecklistContent(entry, highlightKey = cardKey, tournamentName = tournamentName, onOpenCard = actions.openCard, onDismiss = { selectedIndex = null }, inPane = true, modifier = Modifier.width(paneWidth).fillMaxHeight().background(Palette.Canvas))
                         }
-                    }
                 }
             }
         }

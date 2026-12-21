@@ -1,5 +1,9 @@
 package com.rork.tcgstatsandroid.ui.screens
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -111,9 +115,14 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
             .onFailure { standingsFailed = true }
     }
 
+    // One animation drives the list's right edge and the pane, so they move together.
+    val paneOpen = wide && paneEntry != null
+    val paneMotion = tween<androidx.compose.ui.unit.Dp>(durationMillis = 420, easing = FastOutSlowInEasing)
+    val listEnd by animateDpAsState(if (paneOpen) paneWidth + 1.dp else 0.dp, paneMotion, label = "listEnd")
+    val paneOffset by animateDpAsState(if (paneOpen) 0.dp else paneWidth + 20.dp, paneMotion, label = "paneOffset")
     CanvasBackground(modifier) {
-        Row(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f)) {
+        Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(end = listEnd)) {
             DetailTopBar(tournament?.name ?: "Tournament", onBack = actions.back)
             if (tournament == null) {
                 Column(
@@ -281,14 +290,12 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
                 }
             }
         }
-            if (wide) {
-                AnimatedVisibility(visible = paneEntry != null, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut()) {
-                    Row(Modifier.fillMaxHeight()) {
+            if (wide && lastPaneEntry != null) {
+                Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight().offset(x = paneOffset)) {
                         VerticalDivider()
                         lastPaneEntry?.let { entry ->
                             DecklistContent(entry, highlightKey = cardKey, tournamentName = tournament?.name, onOpenCard = actions.openCard, onDismiss = { if (extraEntry != null) extraEntry = null else selectedId = null }, inPane = true, modifier = Modifier.width(paneWidth).fillMaxHeight().background(Palette.Canvas))
                         }
-                    }
                 }
             }
         }

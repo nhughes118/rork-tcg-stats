@@ -3,6 +3,9 @@ import SwiftUI
 struct TournamentDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Last decklist shown in the wide pane, kept so it can slide out with its content.
+    @State private var paneShown: PlayerEntry?
+    private var paneOpen: Bool { horizontalSizeClass == .regular && selectedEntry != nil }
     let tournamentID: String
     let cardKey: String
 
@@ -167,24 +170,30 @@ struct TournamentDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.trailing, (horizontalSizeClass == .regular && selectedEntry != nil) ? 361 : 0)
-        .transaction { $0.animation = nil }
-        if horizontalSizeClass == .regular, let entry = selectedEntry {
+        .padding(.trailing, paneOpen ? 361 : 0)
+        .animation(.decklistPane, value: paneOpen)
+        if horizontalSizeClass == .regular, let entry = selectedEntry ?? paneShown {
             HStack(spacing: 0) {
             Divider()
             DecklistPane(entry: entry, highlightKey: cardKey, tournamentName: tournament?.name, onOpenCard: { key in
                 reopenEntry = entry
                 model.push(.card(key))
             }, onClose: {
-                withAnimation(.smooth(duration: 0.35)) { selectedEntry = nil }
+                withAnimation(.decklistPane) { selectedEntry = nil }
             })
             .frame(width: 360)
             }
             .frame(width: 361)
-            .compositingGroup()
+            .background { CanvasBackground() }
+            .shadow(color: .black.opacity(paneOpen ? 0.06 : 0), radius: 12, x: -4)
+            .offset(x: paneOpen ? 0 : 380)
+            .animation(.decklistPane, value: paneOpen)
+            .allowsHitTesting(paneOpen)
+            .accessibilityHidden(!paneOpen)
             .transition(.move(edge: .trailing))
         }
         }
+        .onChange(of: selectedEntry?.id) { if let value = selectedEntry { paneShown = value } }
         .background { CanvasBackground() }
         .navigationTitle(tournament?.name ?? "Tournament")
         .navigationBarTitleDisplayMode(.inline)
@@ -222,7 +231,7 @@ struct TournamentDetailView: View {
                     Task {
                         let cards = (try? await TournamentStandings.decklist(listID)) ?? []
                         loadingListID = nil
-                        if !cards.isEmpty { withAnimation(.smooth(duration: 0.35)) { selectedEntry = standing.asEntry(tournamentID: tournamentID, cards: cards) } }
+                        if !cards.isEmpty { withAnimation(.decklistPane) { selectedEntry = standing.asEntry(tournamentID: tournamentID, cards: cards) } }
                     }
                 } label: {
                     FinisherRow(entry: entry, subtitle: loadingListID == listID ? "Loading decklist…" : nil)

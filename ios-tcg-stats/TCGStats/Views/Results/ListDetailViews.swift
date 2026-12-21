@@ -79,6 +79,9 @@ struct DeckEntriesView: View {
     let window: StatsWindow
     @State private var selected: SelectedEntry?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Last decklist shown in the wide pane, kept so it can slide out with its content.
+    @State private var paneShown: SelectedEntry?
+    private var paneOpen: Bool { horizontalSizeClass == .regular && selected != nil }
     /// Decklist to re-present when returning from a card opened inside it.
     @State private var reopen: SelectedEntry?
     @State private var pendingCardKey: String?
@@ -97,7 +100,7 @@ struct DeckEntriesView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Divider().overlay(Theme.hairline).padding(.leading, 56) }
                     Button {
-                        withAnimation(.smooth(duration: 0.35)) { selected = SelectedEntry(entry: row.1, tournament: row.0.name) }
+                        withAnimation(.decklistPane) { selected = SelectedEntry(entry: row.1, tournament: row.0.name) }
                     } label: {
                         FinisherRow(entry: row.1, subtitle: row.0.name)
                     }
@@ -111,24 +114,30 @@ struct DeckEntriesView: View {
             .padding(16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.trailing, (horizontalSizeClass == .regular && selected != nil) ? 361 : 0)
-        .transaction { $0.animation = nil }
-        if horizontalSizeClass == .regular, let item = selected {
+        .padding(.trailing, paneOpen ? 361 : 0)
+        .animation(.decklistPane, value: paneOpen)
+        if horizontalSizeClass == .regular, let item = selected ?? paneShown {
             HStack(spacing: 0) {
             Divider()
             DecklistPane(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament, onOpenCard: { key in
                 reopen = item
                 model.push(.card(key))
             }, onClose: {
-                withAnimation(.smooth(duration: 0.35)) { selected = nil }
+                withAnimation(.decklistPane) { selected = nil }
             })
             .frame(width: 360)
             }
             .frame(width: 361)
-            .compositingGroup()
+            .background { CanvasBackground() }
+            .shadow(color: .black.opacity(paneOpen ? 0.06 : 0), radius: 12, x: -4)
+            .offset(x: paneOpen ? 0 : 380)
+            .animation(.decklistPane, value: paneOpen)
+            .allowsHitTesting(paneOpen)
+            .accessibilityHidden(!paneOpen)
             .transition(.move(edge: .trailing))
         }
         }
+        .onChange(of: selected?.id) { if let value = selected { paneShown = value } }
         .background { CanvasBackground() }
         .navigationTitle(deckName)
         .navigationBarTitleDisplayMode(.inline)
@@ -482,4 +491,9 @@ private struct CopyDecklistButton: View {
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityHint("Copies the list as text in Pokémon TCG Live format")
     }
+}
+
+extension Animation {
+    /// Shared motion for the wide-screen decklist pane and the list making room for it.
+    static let decklistPane = Animation.spring(duration: 0.42, bounce: 0.0)
 }

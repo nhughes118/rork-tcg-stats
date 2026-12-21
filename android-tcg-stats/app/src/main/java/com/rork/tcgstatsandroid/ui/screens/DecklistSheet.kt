@@ -73,7 +73,8 @@ import com.rork.tcgstatsandroid.ui.theme.Palette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Full decklist with the scanned card highlighted, plus copy/share export. */
+/** Full decklist with the scanned card highlighted, plus copy/share export. On wide screens (unfolded
+ * foldables, tablets) the host shows [DecklistContent] as a right-hand pane instead of this bottom sheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DecklistSheet(
@@ -83,8 +84,6 @@ fun DecklistSheet(
     onOpenCard: (cardKey: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
     var isOpeningCard by remember { mutableStateOf(false) }
@@ -96,6 +95,24 @@ fun DecklistSheet(
             scope.launch { sheetState.hide() }.invokeOnCompletion { onOpenCard(key) }
         }
     }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Palette.Canvas) {
+        DecklistContent(entry, highlightKey, tournamentName, openCard, onDismiss, inPane = false)
+    }
+}
+
+@Composable
+fun DecklistContent(
+    entry: PlayerEntry,
+    highlightKey: String,
+    tournamentName: String?,
+    onOpenCard: (cardKey: String) -> Unit,
+    onDismiss: () -> Unit,
+    inPane: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val openCard = onOpenCard
     var copyCount by remember { mutableStateOf(0) }
     var didCopy by remember { mutableStateOf(false) }
     LaunchedEffect(copyCount) {
@@ -121,7 +138,7 @@ fun DecklistSheet(
             .onFailure { matchesFailed = true }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Palette.Canvas) {
+    Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { shareDecklist(context, entry) }, enabled = entry.cards.isNotEmpty()) {
                 Icon(Icons.Filled.Share, contentDescription = "Share decklist", tint = Palette.Blue)
@@ -142,7 +159,7 @@ fun DecklistSheet(
         // matches never makes it jump to full screen. The list scrolls inside instead.
         val listHeight = (LocalConfiguration.current.screenHeightDp * 0.62f).dp
         LazyColumn(
-            modifier = Modifier.height(listHeight),
+            modifier = if (inPane) Modifier.weight(1f) else Modifier.height(listHeight),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

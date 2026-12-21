@@ -1,12 +1,18 @@
 package com.rork.tcgstatsandroid.ui.screens
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -33,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import kotlinx.coroutines.launch
 import com.rork.tcgstatsandroid.data.StandingRow
 import com.rork.tcgstatsandroid.data.TournamentStandings
@@ -87,6 +94,10 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
     var standings by remember(tournamentId) { mutableStateOf<List<StandingRow>?>(null) }
     var standingsFailed by remember(tournamentId) { mutableStateOf(false) }
     var extraEntry by remember { mutableStateOf<PlayerEntry?>(null) }
+    // Unfolded foldables and tablets are wide enough for the decklist as a right-hand pane.
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val paneWidth = minOf((LocalConfiguration.current.screenWidthDp * 0.55f).dp, 400.dp)
+    val paneEntry = extraEntry ?: selected
     var loadingListId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tournament, scope) {
         val t = tournament ?: return@LaunchedEffect
@@ -98,7 +109,8 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
     }
 
     CanvasBackground(modifier) {
-        Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f)) {
             DetailTopBar(tournament?.name ?: "Tournament", onBack = actions.back)
             if (tournament == null) {
                 Column(
@@ -266,12 +278,23 @@ fun TournamentScreen(vm: AppViewModel, tournamentId: String, cardKey: String, ac
                 }
             }
         }
+            if (wide) {
+                AnimatedVisibility(visible = paneEntry != null, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut()) {
+                    Row(Modifier.fillMaxHeight()) {
+                        VerticalDivider()
+                        paneEntry?.let { entry ->
+                            DecklistContent(entry, highlightKey = cardKey, tournamentName = tournament?.name, onOpenCard = actions.openCard, onDismiss = { if (extraEntry != null) extraEntry = null else selectedId = null }, inPane = true, modifier = Modifier.width(paneWidth).fillMaxHeight().background(Palette.Canvas))
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    selected?.let { entry ->
+    if (!wide) selected?.let { entry ->
         DecklistSheet(entry, highlightKey = cardKey, tournamentName = tournament?.name, onOpenCard = actions.openCard, onDismiss = { selectedId = null })
     }
-    extraEntry?.let { entry ->
+    if (!wide) extraEntry?.let { entry ->
         DecklistSheet(entry, highlightKey = cardKey, tournamentName = tournament?.name, onOpenCard = actions.openCard, onDismiss = { extraEntry = null })
     }
 }

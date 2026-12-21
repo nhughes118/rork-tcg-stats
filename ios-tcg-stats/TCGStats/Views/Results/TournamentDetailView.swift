@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TournamentDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let tournamentID: String
     let cardKey: String
 
@@ -30,6 +31,8 @@ struct TournamentDetailView: View {
     var body: some View {
         let tournament = model.dataset?.tournament(id: tournamentID)
         let card = model.identity(for: cardKey)
+        GeometryReader { geo in
+        HStack(spacing: 0) {
         ScrollView {
             if let tournament {
                 let users = tournament.entries
@@ -164,17 +167,36 @@ struct TournamentDetailView: View {
                     .padding(.top, 80)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if horizontalSizeClass == .regular, let entry = selectedEntry {
+            Divider()
+            DecklistSheet(entry: entry, highlightKey: cardKey, tournamentName: tournament?.name, onOpenCard: { key in
+                reopenEntry = entry
+                model.push(.card(key))
+            }, onClose: {
+                selectedEntry = nil
+            })
+            .frame(width: min(430, max(300, geo.size.width * 0.45)))
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
+        }
+        .animation(.snappy, value: selectedEntry?.id)
+        }
         .background { CanvasBackground() }
         .navigationTitle(tournament?.name ?? "Tournament")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .scrollDismissesKeyboard(.interactively)
-        .sheet(item: $selectedEntry, onDismiss: openPendingCard) { entry in
+        .sheet(item: Binding<PlayerEntry?>(
+            get: { horizontalSizeClass == .regular ? nil : selectedEntry },
+            set: { if horizontalSizeClass != .regular { selectedEntry = $0 } }
+        ), onDismiss: openPendingCard) { entry in
             DecklistSheet(entry: entry, highlightKey: cardKey, tournamentName: tournament?.name) { key in
                 reopenEntry = entry
                 pendingCardKey = key
                 selectedEntry = nil
             }
+            .presentationDetents([.medium, .large])
         }
         .onAppear {
             guard let entry = reopenEntry else { return }

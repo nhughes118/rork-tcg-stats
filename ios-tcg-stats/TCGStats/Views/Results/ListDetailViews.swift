@@ -78,6 +78,7 @@ struct DeckEntriesView: View {
     let deckName: String
     let window: StatsWindow
     @State private var selected: SelectedEntry?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Decklist to re-present when returning from a card opened inside it.
     @State private var reopen: SelectedEntry?
     @State private var pendingCardKey: String?
@@ -90,6 +91,8 @@ struct DeckEntriesView: View {
 
     var body: some View {
         let rows = model.dataset?.entries(for: cardKey, deckName: deckName, window: window) ?? []
+        GeometryReader { geo in
+        HStack(spacing: 0) {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
@@ -108,16 +111,35 @@ struct DeckEntriesView: View {
             .cardSurface()
             .padding(16)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if horizontalSizeClass == .regular, let item = selected {
+            Divider()
+            DecklistSheet(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament, onOpenCard: { key in
+                reopen = item
+                model.push(.card(key))
+            }, onClose: {
+                selected = nil
+            })
+            .frame(width: min(430, max(300, geo.size.width * 0.45)))
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
+        }
+        .animation(.snappy, value: selected?.id)
+        }
         .background { CanvasBackground() }
         .navigationTitle(deckName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
-        .sheet(item: $selected, onDismiss: openPendingCard) { item in
+        .sheet(item: Binding<SelectedEntry?>(
+            get: { horizontalSizeClass == .regular ? nil : selected },
+            set: { if horizontalSizeClass != .regular { selected = $0 } }
+        ), onDismiss: openPendingCard) { item in
             DecklistSheet(entry: item.entry, highlightKey: cardKey, tournamentName: item.tournament) { key in
                 reopen = item
                 pendingCardKey = key
                 selected = nil
             }
+            .presentationDetents([.medium, .large])
         }
         .onAppear {
             guard let item = reopen else { return }
@@ -141,6 +163,8 @@ struct DecklistSheet: View {
     let tournamentName: String?
     /// Opens the tapped card's results; the host re-presents this list on back.
     var onOpenCard: ((String) -> Void)? = nil
+    /// Closes the pane when shown inline on a wide screen instead of as a sheet.
+    var onClose: (() -> Void)? = nil
     @State private var didCopy: Bool = false
     @State private var copyTask: Task<Void, Never>?
     @State private var tab: SheetTab = .decklist
@@ -187,12 +211,11 @@ struct DecklistSheet: View {
                     .accessibilityLabel("Share decklist")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { if let onClose { onClose() } else { dismiss() } }
                 }
             }
             .task(id: tab) { await loadMatches() }
         }
-        .presentationDetents([.medium, .large])
         .sensoryFeedback(.success, trigger: didCopy) { _, new in new }
         .onDisappear { copyTask?.cancel() }
     }

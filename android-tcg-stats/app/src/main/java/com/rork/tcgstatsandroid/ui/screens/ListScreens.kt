@@ -1,16 +1,25 @@
 package com.rork.tcgstatsandroid.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,8 +124,12 @@ fun DeckEntriesScreen(
     // Saveable so the decklist sheet reopens when returning from a card opened inside it.
     var selectedIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     val selected = selectedIndex?.let { rows.getOrNull(it) }?.let { (tournament, entry) -> tournament.name to entry }
+    // Unfolded foldables and tablets are wide enough for the decklist as a right-hand pane.
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val paneWidth = minOf((LocalConfiguration.current.screenWidthDp * 0.55f).dp, 400.dp)
     CanvasBackground(modifier) {
-        Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f)) {
             DetailTopBar(deckName, onBack = actions.back)
             LazyColumn(Modifier.navigationBarsPadding(), contentPadding = listPadding) {
                 item {
@@ -133,8 +147,19 @@ fun DeckEntriesScreen(
                 }
             }
         }
+            if (wide) {
+                AnimatedVisibility(visible = selected != null, enter = slideInHorizontally { it } + fadeIn(), exit = slideOutHorizontally { it } + fadeOut()) {
+                    Row(Modifier.fillMaxHeight()) {
+                        VerticalDivider()
+                        selected?.let { (tournamentName, entry) ->
+                            DecklistContent(entry, highlightKey = cardKey, tournamentName = tournamentName, onOpenCard = actions.openCard, onDismiss = { selectedIndex = null }, inPane = true, modifier = Modifier.width(paneWidth).fillMaxHeight().background(Palette.Canvas))
+                        }
+                    }
+                }
+            }
+        }
     }
-    selected?.let { (tournamentName, entry) ->
+    if (!wide) selected?.let { (tournamentName, entry) ->
         DecklistSheet(entry, highlightKey = cardKey, tournamentName = tournamentName, onOpenCard = actions.openCard, onDismiss = { selectedIndex = null })
     }
 }
